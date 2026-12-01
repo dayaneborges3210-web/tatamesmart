@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
@@ -278,4 +278,113 @@ export const saveMpTokenFn = createServerFn({ method: "POST" })
     await requireMae(context.userId);
     await saveMpAccessToken(data.token);
     return { configured: true };
+  });
+
+function supportCodeHash(email: string, code: string) {
+  return createHash("sha256").update(`${email}:${code}`).digest("hex");
+}
+
+function makeSupportCode() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = "";
+  const bytes = randomBytes(8);
+  for (let i = 0; i < 8; i++) out += alphabet[bytes[i]! % alphabet.length];
+  return out;
+}
+
+function makeTempPassword() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+  let out = "Ts-";
+  const bytes = randomBytes(8);
+  for (let i = 0; i < 8; i++) out += alphabet[bytes[i]! % alphabet.length];
+  return out;
+}
+
+/** Gera código de suporte de uso único (2h) para o dono da academia usar em "Esqueci a senha". */
+export const generateSupportCodeFn = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((d: { userId: string }) => d)
+  .handler(async ({ context, data }) => {
+    await requireMae(context.userId);
+    if (data.userId === context.userId) throw new Error("Não gera código para a própria conta mãe.");
+    const sql = await getSql();
+    const user = await sql<{ email: string | null; name: string | null }>`
+      select email, name from "user" where id = ${data.userId} limit 1
+    `;
+    const email = (user[0]?.email ?? "").trim().toLowerCase();
+    if (!email.includes("@")) throw new Error("Essa academia não tem e-mail cadastrado.");
+
+    const acc = await sql<{ id: string }>`
+      select id from "account"
+      where "userId" = ${data.userId} and "providerId" = ${"credential"}
+      limit 1
+    `;
+    if (!acc[0]) throw new Error("Essa conta entra com Google. Não há senha para recuperar por código.");
+
+    await sql.query(`
+      create table if not exists owner_support_codes (
+        id text primary key,
+        email text not null,
+        code_hash text not null,
+        expires_at timestamptz not null,
+        used_at timestamptz,
+        created_at timestamptz not null default now()
+      )
+    `).catch(() => undefined);
+
+    const code = makeSupportCode();
+    const id = randomBytes(16).toString("hex");
+    const codeHash = supportCodeHash(email, code);
+    await sql`
+      insert into owner_support_codes (id, email, code_hash, expires_at, created_at)
+      values (${id}, ${email}, ${codeHash}, now() + interval '2 hours', now())
+    `;
+
+    return {
+      code,
+      email,
+      name: (user[0]?.name ?? "").trim() || "Academia",
+      expiresInMinutes: 120,
+      hint: "Mande o código pro dono. Ele abre Esqueci a senha → Tenho um código de suporte → cola o código e define a senha nova.",
+    };
+  });
+
+/** Define senha temporária e devolve em texto uma única vez. Sessões antigas são invalidas. */
+export const setTempPasswordFn = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((d: { userId: string }) => d)
+  .handler(async ({ context, data }) => {
+    await requireMae(context.userId);
+    if (data.userId === context.userId) throw new Error("Não altera a senha da conta mãe por este atalho.");
+    const sql = await getSql();
+    const user = await sql<{ email: string | null; name: string | null }>`
+      select email, name from "user" where id = ${data.userId} limit 1
+    `;
+    const email = (user[0]?.email ?? "").trim().toLowerCase();
+    if (!email.includes("@")) throw new Error("Essa academia não tem e-mail cadastrado.");
+
+    const plain = makeTempPassword();
+    const hashed = await hashPassword(plain);
+    const acc = await sql<{ id: string }>`
+      select id from "account"
+      where "userId" = ${data.userId} and "providerId" = ${"credential"}
+      limit 1
+    `;
+    if (acc[0]) {
+      await sql`update "account" set password = ${hashed}, "updatedAt" = now() where id = ${acc[0].id}`;
+    } else {
+      await sql`
+        insert into "account" (id, "accountId", "providerId", "userId", password, "createdAt", "updatedAt")
+        values (${randomBytes(16).toString("hex")}, ${data.userId}, ${"credential"}, ${data.userId}, ${hashed}, now(), now())
+      `;
+    }
+    await sql`delete from "session" where "userId" = ${data.userId}`;
+    await sql`delete from password_resets where email = ${email}`;
+
+    return {
+      password: plain,
+      email,
+      name: (user[0]?.name ?? "").trim() || "Academia",
+      hint: "Passe e-mail + esta senha pro dono. Peça para trocar em Configurações → Segurança assim que entrar.",
+    };
   });
