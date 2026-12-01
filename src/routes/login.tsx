@@ -208,11 +208,11 @@ function Login() {
         <p className="mt-2 text-sm text-muted">
           {mode === "restaurar"
             ? resetStep === "suporte"
-              ? "Cole o código de suporte e escolha a senha nova. Nada é enviado."
+              ? "Código enviado pela TatameSmart. Cole abaixo e escolha a senha nova. Nada é enviado por e-mail ou SMS."
               : resetStep === "celular"
                 ? "Digite o celular que já está gravado nesta conta, com DDD, e escolha a senha nova. Nada é enviado."
                 : resetStep === "email"
-                  ? "E-mail, SMS, celular já gravado, ou código de suporte."
+                  ? "Recupere por e-mail, SMS, celular cadastrado ou com o código de suporte da TatameSmart."
                   : "Digite o código e escolha a senha nova."
             : "Gestão de academias de luta em todo o Brasil."}
         </p>
@@ -264,14 +264,14 @@ function Login() {
             />
           </Field>
           {mode === "restaurar" && resetStep === "suporte" ? (
-            <Field label="Código de suporte">
+            <Field label="Código de suporte da TatameSmart">
               <Input
                 value={supportCode}
                 onChange={(e) => setSupportCode(e.target.value)}
                 required
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="cole o código"
+                placeholder="cole o código que a TatameSmart enviou"
               />
             </Field>
           ) : null}
@@ -375,7 +375,7 @@ function Login() {
                   setResetStep("suporte");
                 }}
               >
-                Tenho um código de suporte
+                Código de suporte da TatameSmart
               </Button>
             </>
           ) : null}
