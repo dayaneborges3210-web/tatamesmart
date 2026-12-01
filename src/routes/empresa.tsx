@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Shell } from "@/components/shell";
 import { Badge, Button, Field, Input, PasswordInput } from "@/components/ui";
 import {
+  generateSupportCodeFn,
   listAcademiesFn,
   mpStatusFn,
   prepareWhatsAppFn,
@@ -10,6 +11,7 @@ import {
   saveMpTokenFn,
   setAccessFn,
   setPlanFn,
+  setTempPasswordFn,
   type AcademyAccess,
   type AcademyPlan,
   type AcademyRow,
@@ -40,6 +42,14 @@ function membership(row: AcademyRow) {
   return { label: "Completo", tone: "neutral" as const };
 }
 
+type Reveal = {
+  kind: "code" | "password";
+  title: string;
+  value: string;
+  email: string;
+  hint: string;
+};
+
 function EmpresaBody() {
   const [rows, setRows] = useState<AcademyRow[] | null>(null);
   const [busy, setBusy] = useState("");
@@ -50,6 +60,8 @@ function EmpresaBody() {
   const [waNote, setWaNote] = useState("Preparando o WhatsApp das academias…");
   const [waByUser, setWaByUser] = useState<Record<string, string>>({});
   const [recover, setRecover] = useState<string[]>([]);
+  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     void listAcademiesFn()
@@ -104,6 +116,56 @@ function EmpresaBody() {
     void run(userId + plan, () => setPlanFn({ data: { userId, plan } }));
   }
 
+  async function genCode(userId: string) {
+    setBusy(userId + "code");
+    setErr("");
+    setCopied(false);
+    try {
+      const res = await generateSupportCodeFn({ data: { userId } });
+      setReveal({
+        kind: "code",
+        title: `Código de suporte — ${res.name}`,
+        value: res.code,
+        email: res.email,
+        hint: res.hint,
+      });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Não gerou o código.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function genTemp(userId: string) {
+    setBusy(userId + "temp");
+    setErr("");
+    setCopied(false);
+    try {
+      const res = await setTempPasswordFn({ data: { userId } });
+      setReveal({
+        kind: "password",
+        title: `Senha temporária — ${res.name}`,
+        value: res.password,
+        email: res.email,
+        hint: res.hint,
+      });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Não definiu a senha.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function copyValue() {
+    if (!reveal) return;
+    try {
+      await navigator.clipboard.writeText(reveal.value);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+
   return (
     <>
       <p className="text-xs font-medium uppercase tracking-wide text-muted">Empresa mãe</p>
@@ -115,6 +177,31 @@ function EmpresaBody() {
       {recover.map((line) => (
         <p key={line} className="mt-2 text-sm text-fg">{line}</p>
       ))}
+
+      {reveal ? (
+        <div className="mt-6 max-w-xl rounded-lg border border-border bg-surface p-5">
+          <p className="text-sm font-medium">{reveal.title}</p>
+          <p className="mt-1 text-xs text-muted">{reveal.email}</p>
+          <p className="mt-4 rounded-sm bg-bg px-4 py-3 text-center font-mono text-2xl font-semibold tracking-widest tabular">
+            {reveal.value}
+          </p>
+          <p className="mt-3 text-sm text-muted">{reveal.hint}</p>
+          {reveal.kind === "code" ? (
+            <p className="mt-2 text-xs text-subtle">Válido por 2 horas · uso único</p>
+          ) : (
+            <p className="mt-2 text-xs text-subtle">Sessões antigas foram desconectadas</p>
+          )}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button type="button" onClick={() => void copyValue()}>
+              {copied ? "Copiado" : "Copiar"}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setReveal(null)}>
+              Fechar
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       <form
         className="mt-6 max-w-xl rounded-lg border border-border bg-surface p-5"
         onSubmit={(e) => {
@@ -170,7 +257,7 @@ function EmpresaBody() {
             }
             return (
         <div className="mt-4 overflow-x-auto rounded-lg border border-border">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="w-full min-w-[820px] text-left text-sm">
             <thead className="border-b border-border bg-surface text-xs text-muted">
               <tr>
                 <th className="px-4 py-3 font-medium">Academia</th>
@@ -204,6 +291,12 @@ function EmpresaBody() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-2">
+                        <Button type="button" variant="ghost" disabled={!!busy} onClick={() => void genCode(r.userId)}>
+                          {busy === r.userId + "code" ? "Gerando…" : "Código suporte"}
+                        </Button>
+                        <Button type="button" variant="ghost" disabled={!!busy} onClick={() => void genTemp(r.userId)}>
+                          {busy === r.userId + "temp" ? "Gerando…" : "Senha temporária"}
+                        </Button>
                         <Button type="button" variant="ghost" disabled={!!busy} onClick={() => setPlan(r.userId, "trial")}>
                           Trial
                         </Button>
